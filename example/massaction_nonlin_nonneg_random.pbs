@@ -1,0 +1,77 @@
+#!/bin/bash
+#PBS -l select=1:ncpus=1:mem=4gb
+#PBS -l walltime=04:00:00
+#PBS -J 1-6
+#PBS -o outputs/random_baselines/
+#PBS -e outputs/random_baselines/
+
+cd $PBS_O_WORKDIR
+module load tools/prod
+module add R/4.2.1-foss-2022a
+source ~/venv/miicenv/bin/activate # Replace with the path to your virtual environment
+
+DIR_PATH="path/to/your/directory"  # Replace with the actual path to your directory
+
+DATA_DIR="${DIR_PATH}/data/five_node_models"
+INPUT_DIR="${DIR_PATH}/example/inputs/massaction"
+
+SAMPRATE_VALUES=("0.001" "0.01" "0.1")
+EXPS=($(seq 1 100))
+TRAJ_LENS="10,50,100,500,1000,5000,10000,50000,100000"
+N_RANDOM=100    # hidden_node_indicator_summary.py reads 100 random networks per configuration by default
+
+# Each array task handles one sampling interval for one setting of the hidden variables:
+# tasks 1-3 have all variables observed (2 layers), tasks 4-6 have X3 hidden (3 layers),
+# so the array size (#PBS -J) is 2 * NUM_SAMPRATES = 6
+NUM_SAMPRATES=${#SAMPRATE_VALUES[@]}
+INDEX=$((PBS_ARRAY_INDEX - 1))
+SAMPRATE=${SAMPRATE_VALUES[$(( INDEX % NUM_SAMPRATES ))]}
+
+if [ $(( INDEX / NUM_SAMPRATES )) -eq 0 ]; then
+    HIDDEN="full"
+    LAYERS=2
+    METHODS="tMIIC,PCMCI+/GPDCtorch/k1"
+    X_FILE="${INPUT_DIR}/x_massaction.csv"
+    SAVE_EDGESUMMARIES=FALSE
+else
+    HIDDEN="X3"
+    LAYERS=3
+    METHODS="tMIIC,LPCMCI/GPDCtorch/k4"
+    X_FILE="${INPUT_DIR}/x_massaction_X3.csv"
+    SAVE_EDGESUMMARIES=TRUE    # random edge summaries are used by hidden_node_indicator_summary.py (step 5)
+fi
+
+# Experiment configuration (exp,samprate,layers) read by generate_random_edge_summaries.R
+EXP_CONFIG=$(mktemp)
+echo "exp,samprate,layers" > "$EXP_CONFIG"
+for EXP in "${EXPS[@]}"; do
+    echo "${EXP},${SAMPRATE},${LAYERS}" >> "$EXP_CONFIG"
+done
+
+echo "Generating random networks for hidden=${HIDDEN}, samprate=${SAMPRATE}, methods=${METHODS}"
+
+# Results are written next to the inferred networks (--output_dir = --base_dir),
+# where process_results.py --random_baseline looks for them
+Rscript ${DIR_PATH}/code/generate_random_edge_summaries.R \
+    --x "$X_FILE" \
+    --true_adjmat "${INPUT_DIR}/true_adjmats/massaction_${HIDDEN}.csv" \
+    --exp_config "$EXP_CONFIG" \
+    --base_dir "$DATA_DIR" \
+    --output_dir "$DATA_DIR" \
+    --model "massaction" \
+    --lin "nonlinear_zeroboundary" \
+    --vol "vol_10000" \
+    --seed 1 \
+    --random_seed 1 \
+    --methods "$METHODS" \
+    --hidden "$HIDDEN" \
+    --traj_lens "$TRAJ_LENS" \
+    --n_random $N_RANDOM \
+    --time_collapse_sparsity "option2" \
+    --save_edgesummaries $SAVE_EDGESUMMARIES
+
+rm -f "$EXP_CONFIG"
+
+# Clean up R environment at the end
+module unload R/4.2.1-foss-2022a
+deactivate

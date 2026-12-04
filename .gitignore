@@ -1,0 +1,14 @@
+# Outputs of the example scripts (when DIR_PATH is the repository root)
+data/
+outputs/
+
+# Python
+__pycache__/
+*.pyc
+
+# R
+.Rhistory
+.RData
+
+# OS / editor
+.DS_Store

@@ -1,0 +1,35 @@
+#!/bin/bash
+#PBS -l select=1:ncpus=1:mem=16gb
+#PBS -l walltime=08:00:00
+#PBS -o outputs/hidden_indicators/
+#PBS -e outputs/hidden_indicators/
+
+cd $PBS_O_WORKDIR
+module load tools/prod
+eval "$(~/miniforge3/bin/conda shell.bash hook)"  # Replace with the setup for your Python environment
+conda activate miicanalysis                         # Replace with your environment
+
+DIR_PATH="path/to/your/directory"  # Replace with the actual path to your directory
+
+DATA_DIR="${DIR_PATH}/data/five_node_models"
+INPUT_DIR="${DIR_PATH}/example/inputs/massaction"
+
+python ${DIR_PATH}/code/hidden_node_indicator_summary.py \
+    --evaluation_results "${DATA_DIR}/massaction_nonlin_nonneg_vol10000_evaluation_results.csv" \
+    --isolated_adjmat "${INPUT_DIR}/true_adjmats/massaction_X3_isolated_subnet.csv" \
+    --hidden_adjmat "${INPUT_DIR}/true_adjmats/massaction_X3.csv" \
+    --node_names "${INPUT_DIR}/x_massaction_X3.csv" \
+    --lin "nonlinear_zeroboundary" \
+    --samprates samp_1e-03 samp_1e-02 samp_1e-01 \
+    --lay "3_layers_deltat_1" \
+    --hidden "X3" \
+    --group_cols model method samprate tl hidden \
+    --random_base_dir "$DATA_DIR" \
+    --model "massaction" \
+    --vol "vol_10000" \
+    --methods tMIIC LPCMCI/GPDCtorch/k4 \
+    --tls 10 50 100 500 1000 5000 10000 50000 100000 \
+    --exps $(seq 1 100) \
+    --seeds 1 \
+    --n_random 100 \
+    --output "${DATA_DIR}/massaction_nonlin_nonneg_vol10000_hidden_indicators.csv"

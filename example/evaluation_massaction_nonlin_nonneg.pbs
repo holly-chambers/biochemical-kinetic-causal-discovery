@@ -1,0 +1,64 @@
+#!/bin/bash
+#PBS -l select=1:ncpus=1:mem=20gb
+#PBS -l walltime=08:00:00
+#PBS -o outputs/evaluation/output_evaluation_massaction_o.log
+#PBS -e outputs/evaluation/output_evaluation_massaction_e.log
+
+cd $PBS_O_WORKDIR
+
+module load tools/prod
+module load SciPy-bundle/2022.05-foss-2022a
+source ~/venv/miicenv/bin/activate # Replace with the path to your virtual environment
+
+DIR_PATH="path/to/your/directory"  # Replace with the actual path to your directory
+
+# Variables for arguments
+FULL_LAYERS=2
+HIDDEN_LAYERS=3     # can also choose number of hidden layers according to timescales
+OUTPUT_DIR="${DIR_PATH}/data/five_node_models"
+VARIABLE_FILE="${DIR_PATH}/example/inputs/massaction/x_massaction.csv"
+
+MODEL_NAMES=("massaction")
+LINEARISATIONS=("nonlinear_zeroboundary")
+VOLUME_VALUES=("vol_10000")
+SAMPRATE_VALUES=("samp_1e-03" "samp_1e-02" "samp_1e-01")
+SEEDS=(1)
+METHODS=("tMIIC" "PCMCI+/GPDCtorch/k1" "LPCMCI/GPDCtorch/k4")
+EXPS=($(seq 1 100))
+HIDDEN=("full" "X3")
+LAYERS=("${FULL_LAYERS}_layers_deltat_1" "${HIDDEN_LAYERS}_layers_deltat_1")
+TRAJ_LENS=("10" "50" "100" "500" "1000" "5000" "10000" "50000" "100000")
+
+python ${DIR_PATH}/code/process_results.py \
+  --output "$OUTPUT_DIR" \
+  --x "$VARIABLE_FILE" \
+  --modelnames "${MODEL_NAMES[@]}" \
+  --linearisations "${LINEARISATIONS[@]}" \
+  --volumes "${VOLUME_VALUES[@]}" \
+  --samprates "${SAMPRATE_VALUES[@]}" \
+  --exps "${EXPS[@]}" \
+  --seeds "${SEEDS[@]}" \
+  --methods "${METHODS[@]}" \
+  --hidden "${HIDDEN[@]}" \
+  --layers "${LAYERS[@]}" \
+  --M "${TRAJ_LENS[@]}" \
+  --savename "massaction_nonlin_nonneg_vol10000" \
+  --params \
+  --edgesum
+
+# Random baselines from massaction_nonlin_nonneg_random.pbs (be sure to run that script first)
+python ${DIR_PATH}/code/process_results.py \
+  --output "$OUTPUT_DIR" \
+  --modelnames "${MODEL_NAMES[@]}" \
+  --linearisations "${LINEARISATIONS[@]}" \
+  --volumes "${VOLUME_VALUES[@]}" \
+  --samprates "${SAMPRATE_VALUES[@]}" \
+  --exps "${EXPS[@]}" \
+  --seeds "${SEEDS[@]}" \
+  --methods "${METHODS[@]}" \
+  --hidden "${HIDDEN[@]}" \
+  --layers "${LAYERS[@]}" \
+  --M "${TRAJ_LENS[@]}" \
+  --savename "massaction_nonlin_nonneg_vol10000_random" \
+  --params \
+  --random_baseline

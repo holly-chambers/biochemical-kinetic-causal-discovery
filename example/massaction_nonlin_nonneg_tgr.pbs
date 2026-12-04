@@ -1,0 +1,146 @@
+#!/bin/bash
+#PBS -l select=1:ncpus=8:mem=15gb
+#PBS -l walltime=08:00:00
+#PBS -J 1-150
+#PBS -o outputs/trajectory_generation/
+#PBS -e outputs/trajectory_generation/
+
+cd $PBS_O_WORKDIR
+module load tools/prod
+module load SciPy-bundle/2022.05-foss-2022a
+source ~/venv/tgr_5.2/bin/activate # Replace with the path to your virtual environment
+
+DIR_PATH="path/to/your/directory"  # Replace with the actual path to your directory
+
+VOLUME_VALUES=("10000")
+SAMPRATE_VALUES=("0.001" "0.01" "0.1")
+SAMPRATE_STR_VALUES=("1e-03" "1e-02" "1e-01")
+EXPS=($(seq 1 100))
+TRAJ_LENS=("10" "50" "100" "500" "1000")
+
+NUM_SAMPRATES=${#SAMPRATE_VALUES[@]}
+NUM_EXPS=${#EXPS[@]}
+TOTAL_JOBS=150     # must match the array size (#PBS -J); 300 combinations at 2 per task
+TOTAL_COMBOS=$(( NUM_EXPS * NUM_SAMPRATES ))
+COMBOS_PER_JOB=$(( (TOTAL_COMBOS + TOTAL_JOBS - 1) / TOTAL_JOBS ))
+
+JOB_IDX=$(( PBS_ARRAY_INDEX - 1 ))
+START_COMBO=$(( JOB_IDX * COMBOS_PER_JOB ))
+END_COMBO=$(( START_COMBO + COMBOS_PER_JOB < TOTAL_COMBOS ? START_COMBO + COMBOS_PER_JOB : TOTAL_COMBOS ))
+
+OUTPUT_DIR="$DIR_PATH/data/five_node_models/massaction"
+INPUT_DIR="$DIR_PATH/example/inputs/massaction"
+
+FULL_LAYERS=2
+HIDDEN_LAYERS=3     # can also choose number of hidden layers according to timescales
+
+for (( combo=START_COMBO; combo<END_COMBO; combo++ )); do
+    EXP_IDX=$(( combo % NUM_EXPS ))
+    SAMPRATE_IDX=$(( combo / NUM_EXPS ))
+
+    EXP=${EXPS[$EXP_IDX]}
+    SAMPRATE=${SAMPRATE_VALUES[$SAMPRATE_IDX]}
+    SAMPRATE_STR=${SAMPRATE_STR_VALUES[$SAMPRATE_IDX]}
+    VOLUME=${VOLUME_VALUES[0]}
+    SEED=1
+
+    OUTPUT_PATH="${OUTPUT_DIR}/nonlinear_zeroboundary/vol_${VOLUME}/samp_${SAMPRATE_STR}/exp_${EXP}/seed_${SEED}"
+
+    echo "Running for experiment $EXP..."
+
+    ITER_COUNT=0
+    PREV_DURATION=0
+
+    for TRAJ_LEN in "${TRAJ_LENS[@]}"; do
+        # Increment the iteration count
+        ITER_COUNT=$((ITER_COUNT + 1))
+
+        # Check if the previous iteration exceeded the time limit
+        if [ $ITER_COUNT -gt 1 ] && [ $PREV_DURATION -gt 1800 ]; then
+            echo "Previous iteration took ${PREV_DURATION} seconds, exceeding 30 minute limit. Breaking loop."
+            break
+        fi
+
+        # If the adjmat file exists, skip this iteration
+        if [ -f "${OUTPUT_PATH}/PCMCI+/GPDCtorch/k1/full/${FULL_LAYERS}_layers_deltat_1/${TRAJ_LEN}/adjmat_${EXP}.csv" ]; then
+            echo "Adjacency matrix for TRAJ_LEN=$TRAJ_LEN already exists. Skipping this iteration."
+            continue
+        fi
+
+        # Record the start time of the current iteration
+        START_TIME=$(date +%s)
+
+        # Run the script with the current combination of arguments
+        python ${DIR_PATH}/code/trajectories_to_tigramite.py \
+            --x "${INPUT_DIR}/x_massaction.csv" \
+            --modelname "massaction" \
+            --vol "$VOLUME" \
+            --exp "$EXP" \
+            --seed "$SEED" \
+            --linearised FALSE \
+            --samprate "$SAMPRATE" \
+            --layers $FULL_LAYERS \
+            --delta_t 1 \
+            --M_input "$TRAJ_LEN" \
+            --true-adjmat "${INPUT_DIR}/true_adjmats" \
+            --verbose 0 \
+            --output "$OUTPUT_PATH" \
+            --method "PCMCI+" \
+            --kernel "GPDCtorch" \
+            --k 1
+
+        # Record the end time of the current iteration
+        END_TIME=$(date +%s)
+        PREV_DURATION=$((END_TIME - START_TIME))
+        echo "Iteration ${ITER_COUNT} with TRAJ_LEN=$TRAJ_LEN took ${PREV_DURATION} seconds."
+    done
+
+    ITER_COUNT=0
+    PREV_DURATION=0
+
+    for TRAJ_LEN in "${TRAJ_LENS[@]}"; do
+        # Increment the iteration count
+        ITER_COUNT=$((ITER_COUNT + 1))
+
+        # Check if the previous iteration exceeded the time limit
+        if [ $ITER_COUNT -gt 1 ] && [ $PREV_DURATION -gt 1800 ]; then
+            echo "Previous iteration took ${PREV_DURATION} seconds, exceeding 30 minute limit. Breaking loop."
+            break
+        fi
+
+        # If the adjmat file exists, skip this iteration
+        if [ -f "${OUTPUT_PATH}/LPCMCI/GPDCtorch/k4/X3/${HIDDEN_LAYERS}_layers_deltat_1/${TRAJ_LEN}/adjmat_${EXP}.csv" ]; then
+            echo "Adjacency matrix for TRAJ_LEN=$TRAJ_LEN already exists. Skipping this iteration."
+            continue
+        fi
+
+        # Record the start time of the current iteration
+        START_TIME=$(date +%s)
+
+        # Run the script with the current combination of arguments
+        python ${DIR_PATH}/code/trajectories_to_tigramite.py \
+            --x "${INPUT_DIR}/x_massaction.csv" \
+            --modelname "massaction" \
+            --vol "$VOLUME" \
+            --exp "$EXP" \
+            --seed "$SEED" \
+            --linearised FALSE \
+            --samprate "$SAMPRATE" \
+            --layers $HIDDEN_LAYERS \
+            --delta_t 1 \
+            --M_input "$TRAJ_LEN" \
+            --true-adjmat "${INPUT_DIR}/true_adjmats" \
+            --verbose 0 \
+            --output "$OUTPUT_PATH" \
+            --hidden "X3" \
+            --method "LPCMCI" \
+            --kernel "GPDCtorch" \
+            --k 4
+
+        # Record the end time of the current iteration
+        END_TIME=$(date +%s)
+        PREV_DURATION=$((END_TIME - START_TIME))
+        echo "Iteration ${ITER_COUNT} with TRAJ_LEN=$TRAJ_LEN took ${PREV_DURATION} seconds."
+    done
+
+done
